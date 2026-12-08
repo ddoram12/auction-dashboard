@@ -273,6 +273,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
     """14대 신탁사 공식 웹사이트에서 전수 페이지 및 전체 상태(진행 + 수의계약) 실시간 스크래핑"""
     direct_items = []
     seen_ids = set()
+    trust_errors: Dict[str, str] = {}
 
     # 1. 우리자산신탁 (진행 + 수의계약진행 전수 페이지)
     if progress_callback: progress_callback(12, "우리자산신탁 실시간 공매 및 수의계약 전체 페이지 스캔 중...")
@@ -281,7 +282,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             for p in range(1, 16):
                 url = f"https://www.wooriat.com/item/vendue/list?page={p}&sortStatus={status_val}"
                 r = requests.get(url, headers=HEADERS, timeout=5)
-                if r.status_code != 200: break
+                if r.status_code != 200:
+                    if p in (0, 1):
+                        if r.status_code == 503 or "운영시간" in r.text:
+                            trust_errors["우리자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                        else:
+                            trust_errors["우리자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                    break
                 soup = BeautifulSoup(r.text, 'html.parser')
                 trs = soup.select('table tbody tr')
                 if not trs: break
@@ -350,6 +357,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                     })
     except Exception as e:
         logger.warning(f"Error scraping Woori: {e}")
+        trust_errors["우리자산신탁"] = str(e)
 
     # 2. 신한자산신탁 (공식 REST API: 진행중 + 수의계약가능 전수 수집)
     if progress_callback: progress_callback(16, "신한자산신탁 실시간 공매 및 수의계약 REST API 전수 수집 중...")
@@ -359,7 +367,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             for page in range(0, 10):
                 url = f"https://www.shinhantrust.kr/api/disposal-auction?status={status_val}&page={page}&size=50"
                 r = requests.get(url, headers=json_headers, verify=False, timeout=12)
-                if r.status_code != 200: break
+                if r.status_code != 200:
+                    if p in (0, 1):
+                        if r.status_code == 503 or "운영시간" in r.text:
+                            trust_errors["신한자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                        else:
+                            trust_errors["신한자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                    break
                 data = r.json()
                 results = data.get('results', [])
                 if not results: break
@@ -412,6 +426,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 if len(results) < 50: break
     except Exception as e:
         logger.warning(f"Error scraping Shinhan: {e}")
+        trust_errors["신한자산신탁"] = str(e)
 
     # 3. 하나자산신탁 (공매물건리스트 전체 페이지)
     if progress_callback: progress_callback(20, "하나자산신탁 공식 공매물건 전체 페이지 수집 중...")
@@ -419,7 +434,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 9):
             url = f"https://www.hanatrust.com/ko/publicSale/goodsForPublicSale?page={p}"
             r = requests.get(url, headers=HEADERS, timeout=5)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["하나자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["하나자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             soup = BeautifulSoup(r.text, 'html.parser')
             lis = soup.select('ul.auction-sale__list > li')
             if not lis: break
@@ -475,6 +496,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 })
     except Exception as e:
         logger.warning(f"Error scraping Hana: {e}")
+        trust_errors["하나자산신탁"] = str(e)
 
     # 4. 코람코자산신탁
     if progress_callback: progress_callback(23, "코람코자산신탁 실시간 공매 전체 페이지 수집 중...")
@@ -482,7 +504,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 6):
             url = f"https://www.koramco.com/ko/pubsaleList?page={p}"
             r = requests.get(url, headers=HEADERS, timeout=5)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["코람코자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["코람코자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             soup = BeautifulSoup(r.text, 'html.parser')
             links = soup.select('a[href*="pubsaleView"]')
             if not links: break
@@ -536,6 +564,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 })
     except Exception as e:
         logger.warning(f"Error scraping Koramco: {e}")
+        trust_errors["코람코자산신탁"] = str(e)
 
     # 5. 무궁화신탁
     if progress_callback: progress_callback(26, "무궁화신탁 실시간 공매 전체 페이지 수집 중...")
@@ -543,7 +572,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 9):
             url = f"https://www.mghat.com/auction/disposal/list.do?page={p}"
             r = requests.get(url, headers=HEADERS, verify=False, timeout=5)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["무궁화신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["무궁화신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             soup = BeautifulSoup(r.text, 'html.parser')
             trs = soup.select('table tbody tr')
             if not trs: break
@@ -599,6 +634,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 })
     except Exception as e:
         logger.warning(f"Error scraping Mughwa: {e}")
+        trust_errors["무궁화신탁"] = str(e)
 
     # 6. 한국자산신탁 (KAIT)
     if progress_callback: progress_callback(28, "한국자산신탁(KAIT) 실시간 공매 전체 페이지 수집 중...")
@@ -606,7 +642,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 6):
             url = f"https://www.kait.com/sale-info/?pageid={p}"
             r = requests.get(url, headers=HEADERS, timeout=5)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["한국자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["한국자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             soup = BeautifulSoup(r.text, 'html.parser')
             trs = soup.select('table tbody tr')
             if not trs: break
@@ -662,6 +704,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 })
     except Exception as e:
         logger.warning(f"Error scraping KAIT: {e}")
+        trust_errors["한국자산신탁"] = str(e)
 
     # 7. 대신자산신탁 (thing_1 - 안정적 7페이지 전수 수집)
     if progress_callback: progress_callback(29, "대신자산신탁 실시간 공매 전체 페이지 수집 중...")
@@ -669,7 +712,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 8):
             url = f"https://trust.daishin.com/thing_1?page={p}"
             r = requests.get(url, headers=HEADERS, verify=False, timeout=10)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["대신자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["대신자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             soup = BeautifulSoup(r.text, 'html.parser')
             added_this_page = 0
             for a in soup.find_all('a'):
@@ -725,6 +774,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if added_this_page == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Daishin: {e}")
+        trust_errors["대신자산신탁"] = str(e)
 
     # 8. KB부동산신탁 (공식 REST API /api/sale/building/list 전수 수집 - 진행중/수의계약/유찰)
     if progress_callback: progress_callback(31, "KB부동산신탁 공식 API 공매·수의계약 전수 수집 중...")
@@ -737,7 +787,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 verify=False,
                 timeout=10
             )
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["KB부동산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["KB부동산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             data = r.json()
             items = data.get("list", [])
             if not items: break
@@ -800,6 +856,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if p >= int(data.get("totalPages") or 1): break
     except Exception as e:
         logger.warning(f"Error scraping KB: {e}")
+        trust_errors["KB부동산신탁"] = str(e)
 
     # 9. 한국투자부동산신탁 (공식 REST API kitrust.com/api/v1/auctions 전수 수집)
     if progress_callback: progress_callback(33, "한국투자부동산신탁 공식 API 500여 건 전수 수집 중...")
@@ -812,7 +869,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 verify=False,
                 timeout=10
             )
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["한국투자부동산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["한국투자부동산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             data = r.json().get("data", {})
             items = data.get("content", [])
             if not items: break
@@ -887,6 +950,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if p + 1 >= int(data.get("totalPages") or 1): break
     except Exception as e:
         logger.warning(f"Error scraping Kittrust: {e}")
+        trust_errors["한국투자부동산신탁"] = str(e)
 
     # 10. 교보자산신탁 (BBS_0005 - 진행(11) 및 수의계약가능(12) 전수 수집)
     if progress_callback: progress_callback(35, "교보자산신탁 공매정보(진행+수의계약) 전수 수집 중...")
@@ -900,7 +964,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                     verify=False,
                     timeout=8
                 )
-                if r.status_code != 200: break
+                if r.status_code != 200:
+                    if p in (0, 1):
+                        if r.status_code == 503 or "운영시간" in r.text:
+                            trust_errors["교보자산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                        else:
+                            trust_errors["교보자산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                    break
                 soup = BeautifulSoup(r.text, "html.parser")
                 links = [a for a in soup.find_all("a") if "fnViewArticle" in (a.get("onclick") or "")]
                 if not links: break
@@ -964,6 +1034,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 if added == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Kyobo: {e}")
+        trust_errors["교보자산신탁"] = str(e)
 
     # 11. 코리아신탁 (thing02 공매물건 - 공매진행중/수의계약가능 전수 수집)
     if progress_callback: progress_callback(36, "코리아신탁 공매물건 전체 페이지 수집 중...")
@@ -971,7 +1042,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 16):
             url = f"https://www.ktrust.co.kr/?pages=thing&subs=thing02&page={p}"
             r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["코리아신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["코리아신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             r.encoding = r.apparent_encoding
             soup = BeautifulSoup(r.text, "html.parser")
             trs = soup.select("table tr")
@@ -1037,6 +1114,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if added == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Ktrust: {e}")
+        trust_errors["코리아신탁"] = str(e)
 
     # 12. 신영부동산신탁 (public&subs=sub01&pageno={p} - 진행중/수의계약 전수 수집)
     if progress_callback: progress_callback(37, "신영부동산신탁 공매물건 전체 페이지 수집 중...")
@@ -1044,7 +1122,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 16):
             url = f"http://www.shinyoungret.com/index.asp?pages=public&subs=sub01&pageno={p}"
             r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["신영부동산신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["신영부동산신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             r.encoding = r.apparent_encoding
             soup = BeautifulSoup(r.text, "html.parser")
             trs = soup.select("table tr")
@@ -1110,6 +1194,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if added == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Shinyoung: {e}")
+        trust_errors["신영부동산신탁"] = str(e)
 
     # 13. 대한토지신탁 (reitpia.com/info/02.php - 진행중/수의계약 전수 수집)
     if progress_callback: progress_callback(38, "대한토지신탁 공매정보 전체 페이지 수집 중...")
@@ -1117,7 +1202,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
         for p in range(1, 16):
             url = f"https://www.reitpia.com/info/02.php?page={p}"
             r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["대한토지신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["대한토지신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             r.encoding = r.apparent_encoding
             soup = BeautifulSoup(r.text, "html.parser")
             links = soup.select('a[href*="admin_mode=read"]')
@@ -1185,6 +1276,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if added == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Reitpia: {e}")
+        trust_errors["대한토지신탁"] = str(e)
 
     # 14. 한국토지신탁 (공식 API GetKRTBoardContentList 전수 직접 수집 - 웹앱/클라우드 100% 실시간 지원)
     if progress_callback: progress_callback(39, "한국토지신탁 공식 API 공매공고(진행중·수의계약) 전수 수집 중...")
@@ -1211,7 +1303,13 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 "methodId": "GetKRTBoardContentList"
             }
             r = requests.post(koreit_api, json=payload, headers=koreit_headers, verify=False, timeout=12)
-            if r.status_code != 200: break
+            if r.status_code != 200:
+                if p in (0, 1):
+                    if r.status_code == 503 or "운영시간" in r.text:
+                        trust_errors["한국토지신탁"] = "HTTP 503 (홈페이지 점검 또는 운영시간 외)"
+                    else:
+                        trust_errors["한국토지신탁"] = f"HTTP {r.status_code} 응답 오류"
+                break
             rows = r.json().get("result", {}).get("value", {}).get("Table", {}).get("rows", [])
             if not rows: break
             for kr in rows:
@@ -1270,6 +1368,23 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
             if len(rows) < 200: break
     except Exception as e:
         logger.warning(f"Error scraping Koreit API: {e}")
+        trust_errors["한국토지신탁"] = str(e)
+
+    # 14개 신탁사별 수집 결과 상태 저장
+    try:
+        from collection_monitor import make_entry, update_category_status
+        counts_by_trust = {name: 0 for name in TRUST_AUCTION_BOARDS.keys()}
+        for it in direct_items:
+            t_name = it.get("신탁사", "")
+            if t_name in counts_by_trust:
+                counts_by_trust[t_name] += 1
+        entries = [
+            make_entry("신탁사", name, counts_by_trust[name], error=trust_errors.get(name, ""))
+            for name in TRUST_AUCTION_BOARDS.keys()
+        ]
+        update_category_status("신탁사", entries)
+    except Exception as mon_e:
+        logger.warning(f"Failed to record trust status: {mon_e}")
 
     return direct_items
 

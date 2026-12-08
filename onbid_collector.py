@@ -74,6 +74,7 @@ def fetch_all_onbid_realestate(
     ]
 
     fetch_jobs = []
+    probe_errors = []
     # 1단계: 각 카테고리별 전체 등록 페이지 수 파악
     for prpt, cat, pvct, limit, label in targets:
         p1 = {
@@ -85,6 +86,11 @@ def fetch_all_onbid_realestate(
             r = requests.get(url, params=p1, timeout=10)
             if r.status_code == 200:
                 d = xmltodict.parse(r.text)
+                header = d.get("response", {}).get("header", {})
+                res_code = str(header.get("resultCode") or "")
+                if res_code and res_code != "00":
+                    probe_errors.append(f"{label}: {header.get('resultMsg') or res_code}")
+                    continue
                 cnt = int(d.get("response", {}).get("body", {}).get("totalCount", 0))
                 pages = (cnt // 100) + (1 if cnt % 100 else 0)
                 actual_pages = min(pages, limit)
@@ -92,8 +98,10 @@ def fetch_all_onbid_realestate(
                     p = dict(p1)
                     p["pageNo"] = str(pg)
                     fetch_jobs.append((p, label))
-        except Exception:
-            pass
+            else:
+                probe_errors.append(f"{label}: HTTP {r.status_code}")
+        except Exception as e:
+            probe_errors.append(f"{label}: {e}")
 
     total_jobs = len(fetch_jobs)
     if progress_callback:
@@ -101,23 +109,33 @@ def fetch_all_onbid_realestate(
 
     def do_fetch(job):
         param, lbl = job
-        try:
-            res = requests.get(url, params=param, timeout=12)
-            if res.status_code == 200:
-                d = xmltodict.parse(res.text)
-                its = d.get("response", {}).get("body", {}).get("items", {}).get("item", [])
-                if isinstance(its, dict): its = [its]
-                return [(it, lbl) for it in its]
-        except Exception:
-            pass
-        return []
+        for attempt in range(2):
+            try:
+                res = requests.get(url, params=param, timeout=15)
+                if res.status_code == 200:
+                    d = xmltodict.parse(res.text)
+                    header = d.get("response", {}).get("header", {})
+                    if str(header.get("resultCode") or "00") != "00":
+                        return ([], f"{lbl} p{param['pageNo']}: {header.get('resultMsg')}")
+                    its = d.get("response", {}).get("body", {}).get("items", {}).get("item", [])
+                    if isinstance(its, dict): its = [its]
+                    return ([(it, lbl) for it in its], None)
+                elif attempt == 1:
+                    return ([], f"{lbl} p{param['pageNo']}: HTTP {res.status_code}")
+            except Exception as e:
+                if attempt == 1:
+                    return ([], f"{lbl} p{param['pageNo']}: {e}")
+        return ([], None)
 
-    # 2단계: 10개 스레드로 고속 병렬 수집
+    # 2단계: 4개 스레드로 안정적 병렬 수집 (공공데이터포털 동시접속 제한 방지)
     raw_results = []
+    fetch_errors = []
     completed = 0
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        for batch in executor.map(do_fetch, fetch_jobs):
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for batch, err in executor.map(do_fetch, fetch_jobs):
             raw_results.extend(batch)
+            if err:
+                fetch_errors.append(err)
             completed += 1
             if progress_callback and completed % 10 == 0:
                 pct = 15 + int((completed / total_jobs) * 60)
@@ -155,6 +173,21 @@ def fetch_all_onbid_realestate(
             json.dump(collected_items, f, ensure_ascii=False, indent=2)
     except Exception as e:
         print(f"Cache write error: {e}")
+
+    # 온비드 수집 상태 기록
+    try:
+        from collection_monitor import make_entry, update_category_status
+        all_errs = probe_errors + fetch_errors
+        err_msg = ""
+        if not api_key:
+            err_msg = "API 키가 설정되지 않았습니다"
+        elif len(collected_items) == 0 and all_errs:
+            err_msg = all_errs[0]
+        elif len(fetch_errors) >= 5:
+            err_msg = f"일부 페이지({len(fetch_errors)}건) 통신 오류로 누락 가능: {fetch_errors[0]}"
+        update_category_status("온비드", [make_entry("온비드", "온비드 OpenAPI", len(collected_items), error=err_msg)])
+    except Exception:
+        pass
 
     return collected_items
 

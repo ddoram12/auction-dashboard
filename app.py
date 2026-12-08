@@ -11,10 +11,16 @@ from address_dedup import merge_and_deduplicate
 from filter_engine import apply_filters
 from korea_regions import KOREA_REGIONS
 from excel_exporter import generate_styled_excel
+from collection_monitor import get_status_summary, make_entry, update_category_status
 
 # 환경 변수 로드
 load_dotenv()
 api_key = os.getenv("ONBID_API_KEY", "")
+if not api_key:
+    try:
+        api_key = st.secrets.get("ONBID_API_KEY", "")
+    except Exception:
+        pass
 
 # 1. 페이지 기본 설정 (와이드 모드, 다크 테마)
 st.set_page_config(
@@ -56,7 +62,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # 3. 데이터 로딩 및 초기화 (온비드 실시간 + 신탁사 14개사 + 대한민국 법원경매 전국 실시간)
-DATA_VERSION = "v19_all_14_trusts_pure_api_webapp_ready"
+DATA_VERSION = "v20_auto_health_monitor_alerts"
 
 if "auction_data" not in st.session_state or st.session_state.get("_data_version") != DATA_VERSION:
     cached_onbid = load_cached_auction_data()
@@ -174,6 +180,7 @@ if start_collect:
             collected_results = fetch_all_onbid_realestate(api_key=api_key)
         else:
             collected_results = load_cached_auction_data()
+            update_category_status("온비드", [make_entry("온비드", "온비드 OpenAPI", len(collected_results), error="API 키 미설정으로 실시간 수집 불가 (기존 캐시 표시)")])
 
         update_progress(40, "2/3 신탁사 14개사 공식 실시간 공매 매물 전수 수집 및 동기화 중...")
         trust_results = load_trust_projects(
@@ -190,6 +197,35 @@ if start_collect:
 
     progress_placeholder.empty()
     status_text_placeholder.success(f"🎉 데이터 갱신 완료! 온비드 {len(collected_results):,}건 + 신탁사 {len(trust_results):,}건 + 법원경매 {len(court_results):,}건 (통합 총 {len(unified_results):,}건)이 준비되었습니다.")
+
+# 6-1. 실시간 수집 상태 자동 감시 및 이상 알림 배너
+_mon = get_status_summary()
+if _mon["total_count"] > 0:
+    if _mon["issue_count"] > 0:
+        issue_lines = []
+        for iss in _mon["issues"]:
+            icon = "❌" if iss["status"] == "error" else "⚠️"
+            issue_lines.append(f"- {icon} **[{iss['category']}] {iss['name']}**: {iss['reason']} (수집 {iss['count']}건)")
+        st.error(
+            f"🚨 **수집 이상 자동 알림**: 현재 **{_mon['issue_count']}곳**에서 자료를 정상적으로 가져오지 못했습니다. (최근 확인: {_mon['last_updated']})\n\n"
+            + "\n".join(issue_lines)
+        )
+    with st.expander(
+        f"{'⚠️' if _mon['issue_count'] > 0 else '✅'} 기관별 실시간 수집 상태 모니터 ({_mon['ok_count']}/{_mon['total_count']}곳 정상 · 최근 확인: {_mon['last_updated']})",
+        expanded=False
+    ):
+        mon_rows = []
+        for s in _mon["all_items"]:
+            st_badge = "✅ 정상" if s["status"] == "ok" else ("❌ 오류" if s["status"] == "error" else "⚠️ 0건")
+            mon_rows.append({
+                "구분": s["category"],
+                "기관/신탁사명": s["name"],
+                "상태": st_badge,
+                "직접 수집 건수": f"{s['count']:,}건",
+                "상세 내용": s["reason"],
+                "확인 시각": s["updated_at"],
+            })
+        st.dataframe(pd.DataFrame(mon_rows), use_container_width=True, hide_index=True)
 
 # 7. 필터 적용 및 결과 표출
 all_items = st.session_state["auction_data"]

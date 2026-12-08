@@ -37,6 +37,11 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
         s.get('https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151M01.xml', headers=headers_nav, timeout=10)
     except Exception as e:
         logger.error(f"Failed to initialize court auction session: {e}")
+        try:
+            from collection_monitor import make_entry, update_category_status
+            update_category_status("법원경매", [make_entry("법원경매", "대법원 법원경매정보", 0, error=str(e))])
+        except Exception:
+            pass
         return []
 
     headers_post = {
@@ -52,6 +57,7 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
     end_str = (datetime.today() + timedelta(days=14)).strftime('%Y%m%d')
 
     collected_dict = {}
+    court_errors = []
 
     queries = [
         {"name": "100억이상", "aeeEvlAmtMin": "10000000000", "objctArDtsMin": "", "max_pages": max_pages_100b},
@@ -193,6 +199,7 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
                 time.sleep(0.05)
             except Exception as e:
                 logger.error(f"Error fetching court auctions page {page}: {e}")
+                court_errors.append(str(e))
                 break
 
     items_list = list(collected_dict.values())
@@ -203,6 +210,13 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
             logger.info(f"Saved {len(items_list)} court auctions to {CACHE_FILE}")
         except Exception as e:
             logger.error(f"Failed to write court auction cache: {e}")
+
+    try:
+        from collection_monitor import make_entry, update_category_status
+        err_msg = court_errors[0] if (len(items_list) == 0 and court_errors) else ""
+        update_category_status("법원경매", [make_entry("법원경매", "대법원 법원경매정보", len(items_list), error=err_msg)])
+    except Exception:
+        pass
 
     return items_list
 

@@ -1,0 +1,149 @@
+{
+  "last_updated": "2026-12-08 20:15:12",
+  "sources": {
+    "온비드::온비드 OpenAPI": {
+      "category": "온비드",
+      "name": "온비드 OpenAPI",
+      "status": "ok",
+      "count": 6197,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:13:18"
+    },
+    "신탁사::우리자산신탁": {
+      "category": "신탁사",
+      "name": "우리자산신탁",
+      "status": "ok",
+      "count": 209,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::하나자산신탁": {
+      "category": "신탁사",
+      "name": "하나자산신탁",
+      "status": "ok",
+      "count": 96,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::신한자산신탁": {
+      "category": "신탁사",
+      "name": "신한자산신탁",
+      "status": "ok",
+      "count": 540,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::코람코자산신탁": {
+      "category": "신탁사",
+      "name": "코람코자산신탁",
+      "status": "ok",
+      "count": 50,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::무궁화신탁": {
+      "category": "신탁사",
+      "name": "무궁화신탁",
+      "status": "ok",
+      "count": 80,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::한국자산신탁": {
+      "category": "신탁사",
+      "name": "한국자산신탁",
+      "status": "ok",
+      "count": 50,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::대신자산신탁": {
+      "category": "신탁사",
+      "name": "대신자산신탁",
+      "status": "ok",
+      "count": 70,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::KB부동산신탁": {
+      "category": "신탁사",
+      "name": "KB부동산신탁",
+      "status": "error",
+      "count": 0,
+      "reason": "사이트 응답 지연 (접속 시간 초과)",
+      "raw_error": "HTTPSConnectionPool(host='kbret.co.kr', port=443): Read timed out. (read timeout=10)",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::한국토지신탁": {
+      "category": "신탁사",
+      "name": "한국토지신탁",
+      "status": "ok",
+      "count": 79,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::한국투자부동산신탁": {
+      "category": "신탁사",
+      "name": "한국투자부동산신탁",
+      "status": "error",
+      "count": 0,
+      "reason": "홈페이지 서버 오류 (HTTP 503 (홈페이지 점검 또는 운영시간 외))",
+      "raw_error": "HTTP 503 (홈페이지 점검 또는 운영시간 외)",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::대한토지신탁": {
+      "category": "신탁사",
+      "name": "대한토지신탁",
+      "status": "ok",
+      "count": 46,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::교보자산신탁": {
+      "category": "신탁사",
+      "name": "교보자산신탁",
+      "status": "ok",
+      "count": 180,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::코리아신탁": {
+      "category": "신탁사",
+      "name": "코리아신탁",
+      "status": "ok",
+      "count": 128,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "신탁사::신영부동산신탁": {
+      "category": "신탁사",
+      "name": "신영부동산신탁",
+      "status": "ok",
+      "count": 147,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:14:45"
+    },
+    "법원경매::대법원 법원경매정보": {
+      "category": "법원경매",
+      "name": "대법원 법원경매정보",
+      "status": "ok",
+      "count": 920,
+      "reason": "정상 수집",
+      "raw_error": "",
+      "updated_at": "2026-12-08 20:15:12"
+    }
+  }
+}

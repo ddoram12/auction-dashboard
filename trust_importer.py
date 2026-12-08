@@ -245,18 +245,42 @@ def import_trust_projects(force_refresh=False, progress_callback=None):
     14대 신탁사의 실시간 공매 매물을 수집하고 유효하지 않은 유령 매물을 자동 삭제합니다.
     - 실제 신탁사 홈페이지 및 온비드에 등록된 100% 실존 매물만 포함
     - 신규 등록 매물은 자동 추가, 마감/삭제된 매물은 자동 제외
+    - 단, 특정 신탁사가 일시 점검/장애로 수집 실패 시 기존 캐시의 해당 신탁사 매물을 안전하게 보존
     """
-    if not force_refresh and os.path.exists(CACHE_FILE):
+    previous_cache = []
+    if os.path.exists(CACHE_FILE):
         try:
             with open(CACHE_FILE, "r", encoding="utf-8") as f:
                 cached_data = json.load(f)
                 if isinstance(cached_data, list) and len(cached_data) > 0:
-                    return cached_data
+                    previous_cache = cached_data
+                    if not force_refresh:
+                        return cached_data
         except Exception as e:
             logger.warning(f"Failed to read trust cache: {e}")
 
     # 1. 14대 신탁사 실시간 살아있는 공매 매물 전수 수집
     live_trust_items = fetch_all_live_trust_properties(progress_callback=progress_callback)
+
+    # 1-1. 일시 점검/오류로 0건이 된 신탁사는 이전 캐시 매물을 보존
+    if previous_cache:
+        try:
+            from collection_monitor import get_status_summary
+            mon = get_status_summary()
+            failed_trusts = {
+                iss["name"] for iss in mon.get("issues", [])
+                if iss.get("category") == "신탁사" and iss.get("count", 0) == 0
+            }
+            if failed_trusts:
+                existing_keys = {it.get("물건관리번호") or it.get("물건명") for it in live_trust_items}
+                for prev_it in previous_cache:
+                    if prev_it.get("신탁사") in failed_trusts:
+                        pk = prev_it.get("물건관리번호") or prev_it.get("물건명")
+                        if pk and pk not in existing_keys:
+                            live_trust_items.append(prev_it)
+                            existing_keys.add(pk)
+        except Exception:
+            pass
 
     # 2. 엑셀의 유효한 법원경매 사건 추가 (공고 전 유령 프로젝트는 전면 배제)
     court_items = parse_verified_court_pf_items()
