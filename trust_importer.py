@@ -48,9 +48,9 @@ def get_trust_search_url(trust_name: str, query: str = "") -> str:
     if any(k in trust_name for k in ["코람코"]):
         return f"https://www.koramco.com/ko/pubsaleList?keyword={encoded_q}"
     if any(k in trust_name for k in ["대신"]):
-        return f"https://trust.daishin.com/public_1?keyword={encoded_q}"
+        return f"https://trust.daishin.com/thing_1?keyword={encoded_q}"
     if any(k in trust_name for k in ["KB", "국민"]):
-        return f"https://kbret.co.kr/auction/distribution?search={encoded_q}"
+        return f"https://kbret.co.kr/auction"
     
     return base_board
 

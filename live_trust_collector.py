@@ -2,6 +2,7 @@ import os
 import re
 import json
 import logging
+import subprocess
 import requests
 from bs4 import BeautifulSoup
 import urllib3
@@ -22,12 +23,12 @@ TRUST_AUCTION_BOARDS = {
     "한국자산신탁": "https://www.kait.com/sale-info/",
     "대신자산신탁": "https://trust.daishin.com/thing_1",
     "KB부동산신탁": "https://kbret.co.kr/auction",
-    "한국토지신탁": "https://www.koreit.co.kr/ParcelOut/Vendue?startId=KRT0404&boardcategory=KRTCM006&systcode=ADM",
+    "한국토지신탁": "https://www.koreit.co.kr/land-trust/sale/short-notice",
     "한국투자부동산신탁": "https://kitrust.kr/property/auction",
     "대한토지신탁": "https://www.reitpia.com/info/02.php",
-    "교보자산신탁": "https://www.kyobotrust.co.kr/front/bbsList.do?bbsId=BBS_0002",
-    "코리아신탁": "https://www.ktrust.co.kr/?pages=thing&subs=thing01",
-    "신영부동산신탁": "http://www.shinyoungret.com/index.asp?pages=public",
+    "교보자산신탁": "https://www.kyobotrust.co.kr/front/bbsList.do?bbsId=BBS_0005",
+    "코리아신탁": "https://www.ktrust.co.kr/?pages=thing&subs=thing02",
+    "신영부동산신탁": "http://www.shinyoungret.com/index.asp?pages=public&subs=sub01",
 }
 
 TARGET_TRUST_QUERIES = [
@@ -353,11 +354,12 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
 
     # 2. 신한자산신탁 (공식 REST API: 진행중 + 수의계약가능 전수 수집)
     if progress_callback: progress_callback(16, "신한자산신탁 실시간 공매 및 수의계약 REST API 전수 수집 중...")
+    json_headers = {"User-Agent": HEADERS["User-Agent"], "Accept": "application/json"}
     try:
         for status_val in ['IN_PROGRESS', 'CONTRACT_AVAILABLE']:
-            for page in range(0, 8):
+            for page in range(0, 10):
                 url = f"https://www.shinhantrust.kr/api/disposal-auction?status={status_val}&page={page}&size=50"
-                r = requests.get(url, headers=HEADERS, verify=False, timeout=5)
+                r = requests.get(url, headers=json_headers, verify=False, timeout=12)
                 if r.status_code != 200: break
                 data = r.json()
                 results = data.get('results', [])
@@ -662,25 +664,27 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
     except Exception as e:
         logger.warning(f"Error scraping KAIT: {e}")
 
-    # 7. 대신자산신탁 (thing_1)
-    if progress_callback: progress_callback(30, "대신자산신탁 실시간 공매 전체 페이지 수집 중...")
+    # 7. 대신자산신탁 (thing_1 - 안정적 7페이지 전수 수집)
+    if progress_callback: progress_callback(29, "대신자산신탁 실시간 공매 전체 페이지 수집 중...")
     try:
-        for p in range(1, 6):
+        for p in range(1, 8):
             url = f"https://trust.daishin.com/thing_1?page={p}"
-            r = requests.get(url, headers=HEADERS, timeout=5)
+            r = requests.get(url, headers=HEADERS, verify=False, timeout=10)
             if r.status_code != 200: break
             soup = BeautifulSoup(r.text, 'html.parser')
+            added_this_page = 0
             for a in soup.find_all('a'):
                 href = a.get('href', '')
                 if 'bmode=view' not in href: continue
                 idx_m = re.search(r'idx=(\d+)', href)
                 idx = idx_m.group(1) if idx_m else href
                 if not idx or f"daishin_{idx}" in seen_ids: continue
-                seen_ids.add(f"daishin_{idx}")
 
                 title = a.text.strip().replace('\r', ' ').replace('\n', ' ')
                 title = re.sub(r'\s+', ' ', title)
                 if not title or len(title) < 5: continue
+                seen_ids.add(f"daishin_{idx}")
+                added_this_page += 1
                 full_url = f"https://trust.daishin.com{href}" if href.startswith('/') else href
                 sido = normalize_sido("", title)
 
@@ -719,10 +723,574 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                     "사건번호": "-",
                     "세부진행상황": "대신자산신탁 정식 공매공고"
                 })
+            if added_this_page == 0: break
     except Exception as e:
         logger.warning(f"Error scraping Daishin: {e}")
 
+    # 8. KB부동산신탁 (공식 REST API /api/sale/building/list 전수 수집 - 진행중/수의계약/유찰)
+    if progress_callback: progress_callback(31, "KB부동산신탁 공식 API 공매·수의계약 전수 수집 중...")
+    try:
+        for p in range(1, 13):
+            r = requests.get(
+                "https://kbret.co.kr/api/sale/building/list",
+                params={"currentPage": p, "pageSize": 100, "searchValue1": "", "searchStatus": ""},
+                headers=HEADERS,
+                verify=False,
+                timeout=10
+            )
+            if r.status_code != 200: break
+            data = r.json()
+            items = data.get("list", [])
+            if not items: break
+            for it in items:
+                b_idx = str(it.get("buildingIdx", ""))
+                if not b_idx or f"kb_{b_idx}" in seen_ids: continue
+                prog = (it.get("buildingProgress") or "").strip()
+                # 낙찰완료/수의계약완료/중지 자동 제외
+                if any(k in prog for k in ["전부 낙찰", "체결 완료", "중지", "취하", "취소", "종료"]):
+                    continue
+                seen_ids.add(f"kb_{b_idx}")
+
+                title = (it.get("buildingName") or "").strip()
+                addr = (it.get("buildingLocal") or title).strip()
+                b_type = (it.get("buildingType") or "신탁공매부동산").strip()
+                if not title: continue
+
+                sido = normalize_sido("", addr or title)
+                full_url = "https://kbret.co.kr/auction"
+                is_active = ("진행중" in prog)
+                stat_display = f"🟢 진행중({prog})" if is_active else f"🔴 {prog or '수의계약/유찰'}(신탁사공고)"
+                priv_avail = "가능" if ("수의계약" in prog or "유찰" in prog) else "진행중"
+                py_val = extract_area_from_text(title)
+
+                direct_items.append({
+                    "출처": "신탁사(KB부동산신탁)",
+                    "신탁사": "KB부동산신탁",
+                    "물건관리번호": f"KB공매-{b_idx}",
+                    "물건명": f"[KB부동산신탁] {title}",
+                    "소재지": addr,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": b_type,
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": round(py_val * 3.305785, 1),
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": str(it.get("createdDate", ""))[:10] or "공고문 참조",
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": priv_avail,
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": f"KB부동산신탁 공식 공고 ({prog})"
+                })
+            if p >= int(data.get("totalPages") or 1): break
+    except Exception as e:
+        logger.warning(f"Error scraping KB: {e}")
+
+    # 9. 한국투자부동산신탁 (공식 REST API kitrust.com/api/v1/auctions 전수 수집)
+    if progress_callback: progress_callback(33, "한국투자부동산신탁 공식 API 500여 건 전수 수집 중...")
+    try:
+        for p in range(0, 10):
+            r = requests.get(
+                "https://kitrust.com/api/v1/auctions",
+                params={"page": p, "size": 100},
+                headers=json_headers,
+                verify=False,
+                timeout=10
+            )
+            if r.status_code != 200: break
+            data = r.json().get("data", {})
+            items = data.get("content", [])
+            if not items: break
+            for it in items:
+                k_id = str(it.get("id", ""))
+                if not k_id or f"kitrust_{k_id}" in seen_ids: continue
+                status = (it.get("status") or "진행중").strip()
+                if any(k in status for k in ["낙찰", "매각완료", "취하", "취소", "종료"]):
+                    continue
+                seen_ids.add(f"kitrust_{k_id}")
+
+                title = (it.get("itemName") or "").strip()
+                addr = (it.get("address") or title).strip()
+                if not title: continue
+
+                cltr_mng = (it.get("cltrMngNo") or f"한투공매-{k_id}").strip()
+                # 면적 파싱 (landArea 우선, 없으면 buildingArea)
+                sqm_val = 0.0
+                for area_key in ["landArea", "buildingArea"]:
+                    raw_a = str(it.get(area_key) or "")
+                    m_a = re.search(r'([\d,]+(?:\.\d+)?)', raw_a)
+                    if m_a:
+                        try:
+                            v = float(m_a.group(1).replace(",", ""))
+                            if v > 0:
+                                sqm_val = round(v, 1)
+                                break
+                        except Exception:
+                            pass
+                py_val = round(sqm_val / 3.305785, 1) if sqm_val > 0 else extract_area_from_text(title)
+                sido = normalize_sido("", addr or title)
+                full_url = f"https://kitrust.kr/property/auction/{k_id}"
+                is_active = any(k in status for k in ["진행", "준비", "공고"])
+                stat_display = f"🟢 {status}(신탁사공고)" if is_active else f"🔴 {status}(신탁사공고)"
+                bid_end = str(it.get("bidEndedAt") or "")[:16].replace("T", " ") or "공고문 참조"
+
+                direct_items.append({
+                    "출처": "신탁사(한국투자부동산신탁)",
+                    "신탁사": "한국투자부동산신탁",
+                    "물건관리번호": f"한투공매-{k_id}" if not it.get("cltrMngNo") else f"{cltr_mng} / 한투공매-{k_id}",
+                    "물건명": f"[한국투자부동산신탁] {title}",
+                    "소재지": addr,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": (it.get("type") or "신탁공매부동산").strip(),
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": sqm_val,
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": bid_end,
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": "가능" if "유찰" in status or "수의" in status else "진행중",
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": f"한국투자부동산신탁 공식 공고 ({status})"
+                })
+            if p + 1 >= int(data.get("totalPages") or 1): break
+    except Exception as e:
+        logger.warning(f"Error scraping Kittrust: {e}")
+
+    # 10. 교보자산신탁 (BBS_0005 - 진행(11) 및 수의계약가능(12) 전수 수집)
+    if progress_callback: progress_callback(35, "교보자산신탁 공매정보(진행+수의계약) 전수 수집 중...")
+    try:
+        for op_code, op_label in [("11", "진행"), ("12", "수의계약가능")]:
+            for p in range(1, 16):
+                r = requests.get(
+                    "https://www.kyobotrust.co.kr/front/bbsList.do",
+                    params={"bbsId": "BBS_0005", "searchOp6": op_code, "pageIndex": str(p)},
+                    headers=HEADERS,
+                    verify=False,
+                    timeout=8
+                )
+                if r.status_code != 200: break
+                soup = BeautifulSoup(r.text, "html.parser")
+                links = [a for a in soup.find_all("a") if "fnViewArticle" in (a.get("onclick") or "")]
+                if not links: break
+                added = 0
+                for a in links:
+                    onclick = a.get("onclick", "")
+                    m_id = re.search(r"fnViewArticle\('(\d+)'", onclick)
+                    ntt_id = m_id.group(1) if m_id else ""
+                    if not ntt_id or f"kyobo_{ntt_id}" in seen_ids: continue
+                    seen_ids.add(f"kyobo_{ntt_id}")
+                    added += 1
+
+                    raw_txt = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
+                    # 앞쪽 상태 키워드 및 뒤쪽 날짜 정제
+                    title = re.sub(r"^(진행|수의계약가능|종료|중지)\s+", "", raw_txt)
+                    date_m = re.search(r"(\d{4}\.\d{2}\.\d{2})$", title)
+                    reg_dt = date_m.group(1) if date_m else "공고문 참조"
+                    title = re.sub(r"\s*\d{4}\.\d{2}\.\d{2}$", "", title).strip()
+                    if not title: continue
+
+                    full_url = f"https://www.kyobotrust.co.kr/front/viewAritcle.do?bbsId=BBS_0005&nttId={ntt_id}"
+                    sido = normalize_sido("", title)
+                    py_val = extract_area_from_text(title)
+                    stat_display = "🟢 진행중(신탁사공고)" if op_code == "11" else "🔴 수의계약가능(신탁사공고)"
+
+                    direct_items.append({
+                        "출처": "신탁사(교보자산신탁)",
+                        "신탁사": "교보자산신탁",
+                        "물건관리번호": f"교보공매-{ntt_id}",
+                        "물건명": f"[교보자산신탁] {title}",
+                        "소재지": title,
+                        "시도": sido,
+                        "시군구": "",
+                        "읍면동": "",
+                        "용도/지목": "신탁공매부동산",
+                        "용도지역": "-",
+                        "재산구분": "신탁재산",
+                        "처분방식": "신탁사공매",
+                        "면적(평)": py_val,
+                        "면적(㎡)": round(py_val * 3.305785, 1),
+                        "최초입찰가(원)": "공고문 참조",
+                        "최초입찰가_숫자": 0,
+                        "최초입찰가_억": 0.0,
+                        "최저입찰가(원)": "공고문 참조",
+                        "최저입찰가_숫자": 0,
+                        "최저입찰가_억": 0.0,
+                        "유찰횟수": 0,
+                        "입찰마감일시": reg_dt,
+                        "진행상태": stat_display,
+                        "유효여부": True,
+                        "온비드_상세링크": full_url,
+                        "매물_직행링크": full_url,
+                        "신탁사_상세링크": full_url,
+                        "링크유형": "신탁사공매",
+                        "link_type": "신탁사공매",
+                        "수의계약가능여부": "가능" if op_code == "12" else "진행중",
+                        "관할법원": "-",
+                        "사건번호": "-",
+                        "세부진행상황": f"교보자산신탁 공식 공매정보 ({op_label})"
+                    })
+                if added == 0: break
+    except Exception as e:
+        logger.warning(f"Error scraping Kyobo: {e}")
+
+    # 11. 코리아신탁 (thing02 공매물건 - 공매진행중/수의계약가능 전수 수집)
+    if progress_callback: progress_callback(36, "코리아신탁 공매물건 전체 페이지 수집 중...")
+    try:
+        for p in range(1, 16):
+            url = f"https://www.ktrust.co.kr/?pages=thing&subs=thing02&page={p}"
+            r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
+            if r.status_code != 200: break
+            r.encoding = r.apparent_encoding
+            soup = BeautifulSoup(r.text, "html.parser")
+            trs = soup.select("table tr")
+            if len(trs) <= 1: break
+            added = 0
+            for tr in trs[1:]:
+                a = tr.find("a")
+                if not a: continue
+                href = a.get("href", "")
+                idx_m = re.search(r"idx=(\d+)", href)
+                idx = idx_m.group(1) if idx_m else ""
+                if not idx or f"ktrust_{idx}" in seen_ids: continue
+                seen_ids.add(f"ktrust_{idx}")
+                added += 1
+
+                row_text = re.sub(r"\s+", " ", tr.get_text(" ", strip=True))
+                if any(k in row_text for k in ["완료", "낙찰", "취하", "취소", "종료"]):
+                    continue
+                title = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
+                if not title: continue
+
+                is_priv = "수의계약" in row_text
+                stat_display = "🔴 수의계약가능(신탁사공고)" if is_priv else "🟢 진행중(신탁사공고)"
+                full_url = f"https://www.ktrust.co.kr/{href}" if href.startswith("?") else (f"https://www.ktrust.co.kr{href}" if href.startswith("/") else href)
+                sido = normalize_sido("", title)
+                py_val = extract_area_from_text(title)
+
+                direct_items.append({
+                    "출처": "신탁사(코리아신탁)",
+                    "신탁사": "코리아신탁",
+                    "물건관리번호": f"코리아공매-{idx}",
+                    "물건명": f"[코리아신탁] {title}",
+                    "소재지": title,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": "신탁공매부동산",
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": round(py_val * 3.305785, 1),
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": "공고문 참조",
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": "가능" if is_priv else "진행중",
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": "코리아신탁 공식 공매물건"
+                })
+            if added == 0: break
+    except Exception as e:
+        logger.warning(f"Error scraping Ktrust: {e}")
+
+    # 12. 신영부동산신탁 (public&subs=sub01&pageno={p} - 진행중/수의계약 전수 수집)
+    if progress_callback: progress_callback(37, "신영부동산신탁 공매물건 전체 페이지 수집 중...")
+    try:
+        for p in range(1, 16):
+            url = f"http://www.shinyoungret.com/index.asp?pages=public&subs=sub01&pageno={p}"
+            r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
+            if r.status_code != 200: break
+            r.encoding = r.apparent_encoding
+            soup = BeautifulSoup(r.text, "html.parser")
+            trs = soup.select("table tr")
+            if len(trs) <= 1: break
+            added = 0
+            for tr in trs[1:]:
+                a = tr.find("a")
+                if not a: continue
+                href = a.get("href", "")
+                idx_m = re.search(r"idx=(\d+)", href)
+                idx = idx_m.group(1) if idx_m else ""
+                if not idx or f"shinyoung_{idx}" in seen_ids: continue
+                seen_ids.add(f"shinyoung_{idx}")
+                added += 1
+
+                row_text = re.sub(r"\s+", " ", tr.get_text(" ", strip=True))
+                if any(k in row_text for k in ["완료", "낙찰", "취하", "취소", "종료", "마감"]):
+                    continue
+                title = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
+                if not title: continue
+
+                is_priv = "수의계약" in row_text
+                stat_display = "🔴 수의계약가능(신탁사공고)" if is_priv else "🟢 진행중(신탁사공고)"
+                full_url = f"http://www.shinyoungret.com/index.asp{href}" if href.startswith("?") else (f"http://www.shinyoungret.com{href}" if href.startswith("/") else href)
+                sido = normalize_sido("", title)
+                py_val = extract_area_from_text(title)
+
+                direct_items.append({
+                    "출처": "신탁사(신영부동산신탁)",
+                    "신탁사": "신영부동산신탁",
+                    "물건관리번호": f"신영공매-{idx}",
+                    "물건명": f"[신영부동산신탁] {title}",
+                    "소재지": title,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": "신탁공매부동산",
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": round(py_val * 3.305785, 1),
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": "공고문 참조",
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": "가능" if is_priv else "진행중",
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": "신영부동산신탁 공식 공매물건"
+                })
+            if added == 0: break
+    except Exception as e:
+        logger.warning(f"Error scraping Shinyoung: {e}")
+
+    # 13. 대한토지신탁 (reitpia.com/info/02.php - 진행중/수의계약 전수 수집)
+    if progress_callback: progress_callback(38, "대한토지신탁 공매정보 전체 페이지 수집 중...")
+    try:
+        for p in range(1, 16):
+            url = f"https://www.reitpia.com/info/02.php?page={p}"
+            r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
+            if r.status_code != 200: break
+            r.encoding = r.apparent_encoding
+            soup = BeautifulSoup(r.text, "html.parser")
+            links = soup.select('a[href*="admin_mode=read"]')
+            if not links: break
+            added = 0
+            for a in links:
+                href = a.get("href", "")
+                no_m = re.search(r"no=(\d+)", href)
+                no = no_m.group(1) if no_m else ""
+                if not no or f"reitpia_{no}" in seen_ids: continue
+                seen_ids.add(f"reitpia_{no}")
+                added += 1
+
+                raw_txt = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
+                if any(k in raw_txt for k in ["완료", "낙찰", "취하", "취소", "종료"]):
+                    continue
+                is_priv = "수의계약" in raw_txt
+                # 앞의 번호와 상태 및 뒤쪽 날짜 정제
+                date_m = re.search(r"(\d{4}-\d{2}-\d{2})$", raw_txt)
+                reg_dt = date_m.group(1) if date_m else "공고문 참조"
+                title = re.sub(r"^\d+\s+(?:진행중|수의계약|완료|종료)?\s*", "", raw_txt)
+                title = re.sub(r"\s*\d{4}-\d{2}-\d{2}$", "", title).strip()
+                if not title: continue
+
+                stat_display = "🔴 수의계약가능(신탁사공고)" if is_priv else "🟢 진행중(신탁사공고)"
+                full_url = f"https://www.reitpia.com{href}" if href.startswith("/") else href
+                sido = normalize_sido("", title)
+                py_val = extract_area_from_text(title)
+
+                direct_items.append({
+                    "출처": "신탁사(대한토지신탁)",
+                    "신탁사": "대한토지신탁",
+                    "물건관리번호": f"대한공매-{no}",
+                    "물건명": f"[대한토지신탁] {title}",
+                    "소재지": title,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": "신탁공매부동산",
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": round(py_val * 3.305785, 1),
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": reg_dt,
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": "가능" if is_priv else "진행중",
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": "대한토지신탁 공식 공매공고"
+                })
+            if added == 0: break
+    except Exception as e:
+        logger.warning(f"Error scraping Reitpia: {e}")
+
+    # 14. 한국토지신탁 (ELDO 브라우저 실시간 수집 + 로컬 캐시 자동 폴백)
+    if progress_callback: progress_callback(39, "한국토지신탁(ELDO 브라우저) 실시간 공매공고 전수 수집 중...")
+    try:
+        koreit_rows = _fetch_koreit_via_eldo()
+        for kr in koreit_rows:
+            k_no = str(kr.get("no") or "").strip()
+            if not k_no or f"koreit_{k_no}" in seen_ids: continue
+            seen_ids.add(f"koreit_{k_no}")
+
+            status = (kr.get("status") or "공매진행").strip()
+            title = (kr.get("title") or "").strip()
+            reg_dt = (kr.get("regDate") or "공고문 참조").strip()
+            full_url = kr.get("url") or "https://www.koreit.co.kr/land-trust/sale/short-notice"
+            if not title: continue
+
+            is_priv = "수의계약" in status
+            stat_display = "🔴 수의계약(신탁사공고)" if is_priv else "🟢 공매진행(신탁사공고)"
+            sido = normalize_sido("", title)
+            py_val = extract_area_from_text(title)
+
+            direct_items.append({
+                "출처": "신탁사(한국토지신탁)",
+                "신탁사": "한국토지신탁",
+                "물건관리번호": f"한토신공매-{k_no}",
+                "물건명": f"[한국토지신탁] {title}",
+                "소재지": title,
+                "시도": sido,
+                "시군구": "",
+                "읍면동": "",
+                "용도/지목": "신탁공매부동산",
+                "용도지역": "-",
+                "재산구분": "신탁재산",
+                "처분방식": "신탁사공매",
+                "면적(평)": py_val,
+                "면적(㎡)": round(py_val * 3.305785, 1),
+                "최초입찰가(원)": "공고문 참조",
+                "최초입찰가_숫자": 0,
+                "최초입찰가_억": 0.0,
+                "최저입찰가(원)": "공고문 참조",
+                "최저입찰가_숫자": 0,
+                "최저입찰가_억": 0.0,
+                "유찰횟수": 0,
+                "입찰마감일시": reg_dt,
+                "진행상태": stat_display,
+                "유효여부": True,
+                "온비드_상세링크": full_url,
+                "매물_직행링크": full_url,
+                "신탁사_상세링크": full_url,
+                "링크유형": "신탁사공매",
+                "link_type": "신탁사공매",
+                "수의계약가능여부": "가능" if is_priv else "진행중",
+                "관할법원": "-",
+                "사건번호": "-",
+                "세부진행상황": f"한국토지신탁 공식 공매공고 ({status}, ELDO 연동)"
+            })
+    except Exception as e:
+        logger.warning(f"Error scraping Koreit via ELDO: {e}")
+
     return direct_items
+
+
+def _fetch_koreit_via_eldo() -> List[Dict[str, Any]]:
+    """
+    한국토지신탁(koreit.co.kr)은 동적 렌더링 사이트이므로,
+    로컬에 ELDO 브라우저(cab.mjs)가 있으면 실시간으로 페이지를 순회해 전수 수집하고,
+    ELDO가 없는 외부 클라우드 환경에서는 최신 캐시(eldo_koreit_cache.json)를 자동 로드합니다.
+    """
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    cache_path = os.path.join(base_dir, "eldo_koreit_cache.json")
+    scraper_path = os.path.join(base_dir, "eldo_trust_scraper.mjs")
+
+    # ELDO cab.mjs 위치 탐색
+    cab_candidates = [
+        os.environ.get("ELDO_CAB_MJS", ""),
+        os.path.expanduser(r"~\.connect-ai\connect-ai-browser\0.7.46\bin\cab.mjs"),
+    ]
+    cab_mjs = next((p for p in cab_candidates if p and os.path.exists(p)), None)
+
+    if cab_mjs and os.path.exists(scraper_path):
+        try:
+            env = os.environ.copy()
+            env["CAB_AGENT"] = "trustbot"
+            env["ELDO_KOREIT_OUT"] = cache_path
+            # ELDO 브라우저가 꺼져있으면 CDP 모드로 자동 실행 후 스크립트 실행
+            # (Windows에서 데몬 자식 프로세스가 stdout 파이프를 상속해 hang 걸리는 것을 방지하기 위해 DEVNULL 사용)
+            cmd = f'node "{cab_mjs}" start --mode cdp && node "{cab_mjs}" nodejs -f "{scraper_path}"'
+            subprocess.run(
+                cmd,
+                shell=True,
+                env=env,
+                timeout=45,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            logger.warning(f"ELDO Koreit live run fallback to cache: {e}")
+
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
 
 def fetch_all_live_trust_properties(
     progress_callback: Optional[Callable[[int, str], None]] = None
