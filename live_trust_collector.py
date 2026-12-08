@@ -2,7 +2,6 @@ import os
 import re
 import json
 import logging
-import subprocess
 import requests
 from bs4 import BeautifulSoup
 import urllib3
@@ -1187,110 +1186,92 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
     except Exception as e:
         logger.warning(f"Error scraping Reitpia: {e}")
 
-    # 14. 한국토지신탁 (ELDO 브라우저 실시간 수집 + 로컬 캐시 자동 폴백)
-    if progress_callback: progress_callback(39, "한국토지신탁(ELDO 브라우저) 실시간 공매공고 전수 수집 중...")
+    # 14. 한국토지신탁 (공식 API GetKRTBoardContentList 전수 직접 수집 - 웹앱/클라우드 100% 실시간 지원)
+    if progress_callback: progress_callback(39, "한국토지신탁 공식 API 공매공고(진행중·수의계약) 전수 수집 중...")
     try:
-        koreit_rows = _fetch_koreit_via_eldo()
-        for kr in koreit_rows:
-            k_no = str(kr.get("no") or "").strip()
-            if not k_no or f"koreit_{k_no}" in seen_ids: continue
-            seen_ids.add(f"koreit_{k_no}")
+        koreit_api = "https://www.koreit.co.kr/api/anonymousbizservice/execute"
+        koreit_headers = {"User-Agent": HEADERS["User-Agent"], "Content-Type": "application/json; charset=utf-8"}
+        for p in range(1, 5):
+            dic = {
+                "SystCode": "ADM",
+                "BoardCategory": "KRTCM006",
+                "Title": None,
+                "Content": "",
+                "UseYn": "Y",
+                "UserName": "",
+                "UserNo": "",
+                "CodeVal": "",
+                "CurPage": p,
+                "ListSize": 200,
+                "ExpiredDt": ""
+            }
+            payload = {
+                "parameters": {"dic": json.dumps(dic)},
+                "classId": "Site.Koreit.Biz.KRTBoardBiz",
+                "methodId": "GetKRTBoardContentList"
+            }
+            r = requests.post(koreit_api, json=payload, headers=koreit_headers, verify=False, timeout=12)
+            if r.status_code != 200: break
+            rows = r.json().get("result", {}).get("value", {}).get("Table", {}).get("rows", [])
+            if not rows: break
+            for kr in rows:
+                seq = str(kr.get("Seq") or "").strip()
+                if not seq or f"koreit_{seq}" in seen_ids: continue
+                status = (kr.get("CodeName") or "").strip()
+                # 완료, 중지, 낙찰, 취하, 취소 자동 제외 (공매진행중 / 수의계약가능만 수집)
+                if any(k in status for k in ["완료", "중지", "낙찰", "취하", "취소", "종료"]):
+                    continue
+                seen_ids.add(f"koreit_{seq}")
 
-            status = (kr.get("status") or "공매진행").strip()
-            title = (kr.get("title") or "").strip()
-            reg_dt = (kr.get("regDate") or "공고문 참조").strip()
-            full_url = kr.get("url") or "https://www.koreit.co.kr/land-trust/sale/short-notice"
-            if not title: continue
+                title = (kr.get("Title") or "").strip()
+                if not title: continue
+                reg_dt = (kr.get("AnnounceDt") or kr.get("CreateDate") or "공고문 참조").strip()
+                full_url = "https://www.koreit.co.kr/land-trust/sale/short-notice"
+                is_priv = "수의계약" in status
+                stat_display = "🔴 수의계약가능(신탁사공고)" if is_priv else "🟢 공매진행중(신탁사공고)"
+                sido = normalize_sido("", title)
+                py_val = extract_area_from_text(title)
 
-            is_priv = "수의계약" in status
-            stat_display = "🔴 수의계약(신탁사공고)" if is_priv else "🟢 공매진행(신탁사공고)"
-            sido = normalize_sido("", title)
-            py_val = extract_area_from_text(title)
-
-            direct_items.append({
-                "출처": "신탁사(한국토지신탁)",
-                "신탁사": "한국토지신탁",
-                "물건관리번호": f"한토신공매-{k_no}",
-                "물건명": f"[한국토지신탁] {title}",
-                "소재지": title,
-                "시도": sido,
-                "시군구": "",
-                "읍면동": "",
-                "용도/지목": "신탁공매부동산",
-                "용도지역": "-",
-                "재산구분": "신탁재산",
-                "처분방식": "신탁사공매",
-                "면적(평)": py_val,
-                "면적(㎡)": round(py_val * 3.305785, 1),
-                "최초입찰가(원)": "공고문 참조",
-                "최초입찰가_숫자": 0,
-                "최초입찰가_억": 0.0,
-                "최저입찰가(원)": "공고문 참조",
-                "최저입찰가_숫자": 0,
-                "최저입찰가_억": 0.0,
-                "유찰횟수": 0,
-                "입찰마감일시": reg_dt,
-                "진행상태": stat_display,
-                "유효여부": True,
-                "온비드_상세링크": full_url,
-                "매물_직행링크": full_url,
-                "신탁사_상세링크": full_url,
-                "링크유형": "신탁사공매",
-                "link_type": "신탁사공매",
-                "수의계약가능여부": "가능" if is_priv else "진행중",
-                "관할법원": "-",
-                "사건번호": "-",
-                "세부진행상황": f"한국토지신탁 공식 공매공고 ({status}, ELDO 연동)"
-            })
+                direct_items.append({
+                    "출처": "신탁사(한국토지신탁)",
+                    "신탁사": "한국토지신탁",
+                    "물건관리번호": f"한토신공매-{seq}",
+                    "물건명": f"[한국토지신탁] {title}",
+                    "소재지": title,
+                    "시도": sido,
+                    "시군구": "",
+                    "읍면동": "",
+                    "용도/지목": "신탁공매부동산",
+                    "용도지역": "-",
+                    "재산구분": "신탁재산",
+                    "처분방식": "신탁사공매",
+                    "면적(평)": py_val,
+                    "면적(㎡)": round(py_val * 3.305785, 1),
+                    "최초입찰가(원)": "공고문 참조",
+                    "최초입찰가_숫자": 0,
+                    "최초입찰가_억": 0.0,
+                    "최저입찰가(원)": "공고문 참조",
+                    "최저입찰가_숫자": 0,
+                    "최저입찰가_억": 0.0,
+                    "유찰횟수": 0,
+                    "입찰마감일시": reg_dt,
+                    "진행상태": stat_display,
+                    "유효여부": True,
+                    "온비드_상세링크": full_url,
+                    "매물_직행링크": full_url,
+                    "신탁사_상세링크": full_url,
+                    "링크유형": "신탁사공매",
+                    "link_type": "신탁사공매",
+                    "수의계약가능여부": "가능" if is_priv else "진행중",
+                    "관할법원": "-",
+                    "사건번호": "-",
+                    "세부진행상황": f"한국토지신탁 공식 공매공고 ({status})"
+                })
+            if len(rows) < 200: break
     except Exception as e:
-        logger.warning(f"Error scraping Koreit via ELDO: {e}")
+        logger.warning(f"Error scraping Koreit API: {e}")
 
     return direct_items
-
-
-def _fetch_koreit_via_eldo() -> List[Dict[str, Any]]:
-    """
-    한국토지신탁(koreit.co.kr)은 동적 렌더링 사이트이므로,
-    로컬에 ELDO 브라우저(cab.mjs)가 있으면 실시간으로 페이지를 순회해 전수 수집하고,
-    ELDO가 없는 외부 클라우드 환경에서는 최신 캐시(eldo_koreit_cache.json)를 자동 로드합니다.
-    """
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    cache_path = os.path.join(base_dir, "eldo_koreit_cache.json")
-    scraper_path = os.path.join(base_dir, "eldo_trust_scraper.mjs")
-
-    # ELDO cab.mjs 위치 탐색
-    cab_candidates = [
-        os.environ.get("ELDO_CAB_MJS", ""),
-        os.path.expanduser(r"~\.connect-ai\connect-ai-browser\0.7.46\bin\cab.mjs"),
-    ]
-    cab_mjs = next((p for p in cab_candidates if p and os.path.exists(p)), None)
-
-    if cab_mjs and os.path.exists(scraper_path):
-        try:
-            env = os.environ.copy()
-            env["CAB_AGENT"] = "trustbot"
-            env["ELDO_KOREIT_OUT"] = cache_path
-            # ELDO 브라우저가 꺼져있으면 CDP 모드로 자동 실행 후 스크립트 실행
-            # (Windows에서 데몬 자식 프로세스가 stdout 파이프를 상속해 hang 걸리는 것을 방지하기 위해 DEVNULL 사용)
-            cmd = f'node "{cab_mjs}" start --mode cdp && node "{cab_mjs}" nodejs -f "{scraper_path}"'
-            subprocess.run(
-                cmd,
-                shell=True,
-                env=env,
-                timeout=45,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception as e:
-            logger.warning(f"ELDO Koreit live run fallback to cache: {e}")
-
-    if os.path.exists(cache_path):
-        try:
-            with open(cache_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
 
 def fetch_all_live_trust_properties(
     progress_callback: Optional[Callable[[int, str], None]] = None
