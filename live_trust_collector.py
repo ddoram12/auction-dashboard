@@ -45,6 +45,17 @@ HEADERS = {
     'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
 }
 
+
+def _get_with_retry(url: str, params: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 20, retries: int = 2):
+    """간헐적 네트워크 지연을 대비한 자동 재시도 GET 요청 헬퍼"""
+    last_exc = None
+    for _ in range(retries + 1):
+        try:
+            return requests.get(url, params=params, headers=headers or HEADERS, verify=False, timeout=timeout)
+        except Exception as exc:
+            last_exc = exc
+    raise last_exc
+
 def get_trust_site_url(trust_name: str) -> str:
     if not trust_name:
         return "https://www.hanatrust.com/ko/publicSale/goodsForPublicSale/publicSaleBoard"
@@ -780,12 +791,12 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
     if progress_callback: progress_callback(31, "KB부동산신탁 공식 API 공매·수의계약 전수 수집 중...")
     try:
         for p in range(1, 13):
-            r = requests.get(
+            r = _get_with_retry(
                 "https://kbret.co.kr/api/sale/building/list",
                 params={"currentPage": p, "pageSize": 100, "searchValue1": "", "searchStatus": ""},
-                headers=HEADERS,
-                verify=False,
-                timeout=10
+                headers=json_headers,
+                timeout=20,
+                retries=2
             )
             if r.status_code != 200:
                 if p in (0, 1):
@@ -862,12 +873,12 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
     if progress_callback: progress_callback(33, "한국투자부동산신탁 공식 API 500여 건 전수 수집 중...")
     try:
         for p in range(0, 10):
-            r = requests.get(
+            r = _get_with_retry(
                 "https://kitrust.com/api/v1/auctions",
                 params={"page": p, "size": 100},
                 headers=json_headers,
-                verify=False,
-                timeout=10
+                timeout=20,
+                retries=2
             )
             if r.status_code != 200:
                 if p in (0, 1):
