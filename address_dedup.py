@@ -1,7 +1,48 @@
 import re
+from urllib.parse import quote
 from typing import List, Dict, Any, Tuple
 from korea_regions import match_sido, SIDO_ALIASES
 from trust_importer import normalize_sido_name, extract_dong_bunji, get_trust_site_url, clean_property_link, TRUST_AUCTION_BOARDS, get_trust_search_url, extract_search_keyword
+
+
+def _is_broken_detail_url(url: str) -> bool:
+    """알려진 404/깨지는 URL 패턴 차단"""
+    if not url:
+        return True
+    # 한국투자부동산신탁은 모달 전용이라 /property/auction/<숫자> 가 404 반환
+    if re.search(r"kitrust\.kr/property/auction/\d+", url):
+        return True
+    return False
+
+
+def _is_specific_trust_detail_url(url: str) -> bool:
+    """신탁사 목록/메인 홈페이지가 아닌 '개별 매물 상세 페이지' URL인지 판별"""
+    if not url or _is_broken_detail_url(url):
+        return False
+    if "onbid.co.kr" in url or "courtauction.go.kr" in url:
+        return False
+    # 개별 매물 식별자가 포함된 정식 상세 URL 패턴들
+    patterns = [
+        r"/item/vendue/detail/\d+",                 # 우리자산신탁
+        r"/auction-properties-detail/\d+",          # 신한자산신탁
+        r"/goodsForPublicSale/view\?.*seq=\d+",     # 하나자산신탁
+        r"/pubsaleView\?.*post_id=\d+",             # 코람코자산신탁
+        r"/auction/disposal/\d+/show",              # 무궁화신탁
+        r"kait\.com/sale-info/\?.*uid=\d+",         # 한국자산신탁
+        r"trust\.daishin\.com/.*bmode=view.*idx=\d+", # 대신자산신탁
+        r"kbret\.co\.kr/auction/\d+",               # KB부동산신탁
+        r"koreit\.co\.kr/.*/short-notice-detail\?.*Seq=\d+", # 한국토지신탁
+        r"kyobotrust\.co\.kr/.*viewAritcle\.do.*nttId=\d+",  # 교보자산신탁
+        r"ktrust\.co\.kr/.*m=view.*idx=\d+",        # 코리아신탁
+        r"shinyoungret\.com/.*m=view.*idx=\d+",     # 신영부동산신탁
+        r"reitpia\.com/.*admin_mode=read.*no=\d+",  # 대한토지신탁
+    ]
+    return any(re.search(p, url) for p in patterns)
+
+
+def _is_onbid_specific_url(url: str) -> bool:
+    """온비드 특정 물건 검색 직행 URL인지 판별"""
+    return bool(url and "onbid.co.kr" in url and "swd=" in url)
 
 def merge_and_deduplicate(
     onbid_items: List[Dict[str, Any]],
@@ -174,9 +215,44 @@ def merge_and_deduplicate(
             trust_board_url = get_trust_site_url(trust_name or it.get("출처", ""))
             search_kw = it.get("검색키워드") or extract_search_keyword(it.get("소재지", ""), it.get("물건명", ""))
 
-            it["신탁사_상세링크"] = trust_board_url
+            # 1순위: 신탁사 개별 매물 상세 페이지 직행 URL 보존 (절대 목록 홈페이지로 덮어쓰지 않음!)
+            cand_urls = [
+                it.get("매물_직행링크", ""),
+                it.get("신탁사_상세링크", ""),
+                it.get("온비드_상세링크", ""),
+            ]
+            specific_trust_url = next((u for u in cand_urls if _is_specific_trust_detail_url(u)), "")
+            specific_onbid_url = next((u for u in cand_urls if _is_onbid_specific_url(u)), "")
+
+            # 온비드 관리번호(예: 2025-1200-093317)가 있으면 온비드 개별 물건 직행 검색 URL 확보
+            if not specific_onbid_url:
+                mng_raw = str(it.get("물건관리번호", ""))
+                m_onbid = re.search(r"(\d{4}-\d{4}-\d{6})", mng_raw)
+                if m_onbid:
+                    specific_onbid_url = (
+                        f"https://www.onbid.co.kr/op/cltrpbancinf/toppagemng/unfsrch/"
+                        f"UnfSrchController/mvmnUnfSrchClg.do?swd={quote(m_onbid.group(1))}&unfSrchExcnYn=Y"
+                    )
+
+            if specific_trust_url:
+                # 개별 매물 상세 URL이 있으면 테이블 '상세보기'와 하단 버튼 모두 해당 매물로 100% 직행
+                it["매물_직행링크"] = specific_trust_url
+                it["신탁사_상세링크"] = specific_trust_url
+                it["온비드_상세링크"] = specific_trust_url
+            elif specific_onbid_url:
+                # 신탁사 자체 상세 URL이 없는 경우(한국투자 모달 전용 / 온비드 경유 매물):
+                # 테이블 '상세보기'는 온비드 해당 물건 직행, 신탁사 버튼은 공식 공매게시판으로 연결
+                it["매물_직행링크"] = specific_onbid_url
+                it["온비드_상세링크"] = specific_onbid_url
+                it["신탁사_상세링크"] = trust_board_url
+            else:
+                # 마지막 안전망: 해당 신탁사 검색/게시판 URL
+                fallback_url = get_trust_search_url(trust_name, search_kw) or trust_board_url
+                it["매물_직행링크"] = fallback_url
+                it["신탁사_상세링크"] = fallback_url
+                it["온비드_상세링크"] = fallback_url
+
             it["검색키워드"] = search_kw
-            it["온비드_상세링크"] = trust_board_url  # 표의 '상세보기' 클릭 시 해당 신탁사 공식 공매물건 검색 사이트로 100% 직행!
             it["링크유형"] = "신탁사공매"
             it["link_type"] = "신탁사공매"
 

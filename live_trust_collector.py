@@ -823,7 +823,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 if not title: continue
 
                 sido = normalize_sido("", addr or title)
-                full_url = "https://kbret.co.kr/auction"
+                full_url = f"https://kbret.co.kr/auction/{b_idx}"
                 is_active = ("진행중" in prog)
                 stat_display = f"🟢 진행중({prog})" if is_active else f"🔴 {prog or '수의계약/유찰'}(신탁사공고)"
                 priv_avail = "가능" if ("수의계약" in prog or "유찰" in prog) else "진행중"
@@ -918,7 +918,9 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                             pass
                 py_val = round(sqm_val / 3.305785, 1) if sqm_val > 0 else extract_area_from_text(title)
                 sido = normalize_sido("", addr or title)
-                full_url = f"https://kitrust.kr/property/auction/{k_id}"
+                raw_cltr_no = (it.get("cltrMngNo") or "").strip()
+                onbid_direct_url = f"https://www.onbid.co.kr/op/cltrpbancinf/toppagemng/unfsrch/UnfSrchController/mvmnUnfSrchClg.do?swd={quote(raw_cltr_no or title)}&unfSrchExcnYn=Y"
+                trust_board_url = "https://kitrust.kr/property/auction"
                 is_active = any(k in status for k in ["진행", "준비", "공고"])
                 stat_display = f"🟢 {status}(신탁사공고)" if is_active else f"🔴 {status}(신탁사공고)"
                 bid_end = str(it.get("bidEndedAt") or "")[:16].replace("T", " ") or "공고문 참조"
@@ -926,7 +928,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 direct_items.append({
                     "출처": "신탁사(한국투자부동산신탁)",
                     "신탁사": "한국투자부동산신탁",
-                    "물건관리번호": f"한투공매-{k_id}" if not it.get("cltrMngNo") else f"{cltr_mng} / 한투공매-{k_id}",
+                    "물건관리번호": f"한투공매-{k_id}" if not raw_cltr_no else f"{raw_cltr_no} / 한투공매-{k_id}",
                     "물건명": f"[한국투자부동산신탁] {title}",
                     "소재지": addr,
                     "시도": sido,
@@ -948,9 +950,9 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                     "입찰마감일시": bid_end,
                     "진행상태": stat_display,
                     "유효여부": True,
-                    "온비드_상세링크": full_url,
-                    "매물_직행링크": full_url,
-                    "신탁사_상세링크": full_url,
+                    "온비드_상세링크": onbid_direct_url,
+                    "매물_직행링크": onbid_direct_url,
+                    "신탁사_상세링크": trust_board_url,
                     "링크유형": "신탁사공매",
                     "link_type": "신탁사공매",
                     "수의계약가능여부": "가능" if "유찰" in status or "수의" in status else "진행중",
@@ -1335,7 +1337,7 @@ def scrape_direct_trust_boards(progress_callback=None) -> List[Dict[str, Any]]:
                 title = (kr.get("Title") or "").strip()
                 if not title: continue
                 reg_dt = (kr.get("AnnounceDt") or kr.get("CreateDate") or "공고문 참조").strip()
-                full_url = "https://www.koreit.co.kr/land-trust/sale/short-notice"
+                full_url = f"https://www.koreit.co.kr/land-trust/sale/short-notice-detail?Seq={seq}&num=1"
                 is_priv = "수의계약" in status
                 stat_display = "🔴 수의계약가능(신탁사공고)" if is_priv else "🟢 공매진행중(신탁사공고)"
                 sido = normalize_sido("", title)

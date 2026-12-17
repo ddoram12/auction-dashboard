@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime
 from urllib.parse import quote
 import streamlit as st
@@ -62,7 +63,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # 3. 데이터 로딩 및 초기화 (온비드 실시간 + 신탁사 14개사 + 대한민국 법원경매 전국 실시간)
-DATA_VERSION = "v20_auto_health_monitor_alerts"
+DATA_VERSION = "v21_all_14_trusts_direct_detail_links_verified"
 
 if "auction_data" not in st.session_state or st.session_state.get("_data_version") != DATA_VERSION:
     cached_onbid = load_cached_auction_data()
@@ -410,21 +411,28 @@ if all_items:
                             st.caption("📍 소재지 주소 (클릭하여 복사)")
                             st.code(addr_text, language="text")
 
-                # 2) 신탁사 공매 물건 안내 (해당 신탁사 공식 공매물건 검색 사이트 100% 직행)
+                # 2) 신탁사 공매 물건 안내 (해당 매물 상세 페이지 100% 직행)
                 elif is_trust:
                     trust_site_url = sel_item.get("신탁사_상세링크") or sel_item.get("매물_직행링크") or get_trust_site_url(trust_name)
-                    mng_no_clean = str(sel_item.get("물건관리번호", "")).replace("-", "").strip()
-                    onbid_search_kw = mng_no_clean if mng_no_clean and mng_no_clean.isdigit() else clean_query
+                    mng_raw = str(sel_item.get("물건관리번호", ""))
+                    m_onbid = re.search(r"(\d{4}-\d{4}-\d{6})", mng_raw)
+                    onbid_search_kw = m_onbid.group(1) if m_onbid else clean_query
                     onbid_search_url = f"https://www.onbid.co.kr/op/cltrpbancinf/toppagemng/unfsrch/UnfSrchController/mvmnUnfSrchClg.do?swd={quote(onbid_search_kw)}&unfSrchExcnYn=Y"
                     search_kw = sel_item.get("검색키워드") or clean_query
+                    is_board_only = (trust_site_url.rstrip("/") == get_trust_site_url(trust_name).rstrip("/"))
+                    btn_label = (
+                        f"🏢 {trust_name} 공식 공매게시판 바로가기 ↗"
+                        if is_board_only
+                        else f"🏢 {trust_name} 해당 매물 상세 페이지 바로 열기 ↗"
+                    )
                     
-                    st.info(f"🏢 **[{trust_name}] 실시간 공매물건 안내**: 아래 버튼을 클릭하시면 **{trust_name} 공식 공매공고/게시판** 또는 **온비드 실시간 공고문**으로 즉시 연결됩니다.\n\n"
+                    st.info(f"🏢 **[{trust_name}] 실시간 공매물건 안내**: 아래 버튼을 클릭하시면 **{trust_name} 해당 매물 상세 공고** 또는 **온비드 실시간 공고문**으로 즉시 연결됩니다.\n\n"
                             f"과거 종료되었거나 없는 유령 매물이 아닌, 실제 공매가 진행 중이거나 수의계약이 가능한 100% 실존 매물입니다.")
 
                     col_act1, col_act2 = st.columns([1, 1])
                     with col_act1:
                         st.link_button(
-                            label=f"🏢 {trust_name} 공식 공매공고/게시판 바로가기 ↗",
+                            label=btn_label,
                             url=trust_site_url,
                             type="primary",
                             use_container_width=True
