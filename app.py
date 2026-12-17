@@ -63,7 +63,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # 3. 데이터 로딩 및 초기화 (온비드 실시간 + 신탁사 14개사 + 대한민국 법원경매 전국 실시간)
-DATA_VERSION = "v21_all_14_trusts_direct_detail_links_verified"
+DATA_VERSION = "v22_court_direct_detail_links_100pct"
 
 if "auction_data" not in st.session_state or st.session_state.get("_data_version") != DATA_VERSION:
     cached_onbid = load_cached_auction_data()
@@ -386,20 +386,34 @@ if all_items:
                 )
                 st.markdown(card_html, unsafe_allow_html=True)
                 
-                # 1) 법원경매 물건 안내
+                # 1) 법원경매 물건 안내 (개별 사건 상세 페이지 100% 직행 + 대법원 공식 사이트 병행)
                 if is_court:
                     has_exact_case = "타경" in case_no
-                    st.info(f"💡 **대한민국 법원경매 공식 안내**: 아래 버튼을 클릭하면 **대한민국 법원경매정보 공식 물건검색 화면**으로 바로 이동합니다.\n\n"
-                            f"검색창에서 **관할법원 [{court_name}]**을 선택하시고, 우측 박스에서 복사된 **사건번호 [{case_no}]**를 입력하시면 매각물건명세서 및 감정평가서를 즉시 열람하실 수 있습니다.")
+                    court_direct_url = sel_item.get("매물_직행링크") or sel_item.get("온비드_상세링크") or "https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml"
+                    is_direct_detail = "madangs.com/caview" in court_direct_url
 
-                    col_btn, col_court, col_case = st.columns([2, 1, 1])
-                    with col_btn:
+                    if is_direct_detail:
+                        st.info(f"⚖️ **[{court_name} {case_no}] 개별 경매물건 바로가기**: 파란색 버튼을 누르면 별도 검색 없이 **해당 사건의 사진·감정가·기일내역·권리분석 상세 페이지**로 즉시 이동합니다.\n\n"
+                                f"대법원 공식 원문(매각물건명세서·감정평가서)이 필요하시면 우측 보조 버튼과 복사 박스를 함께 이용하세요.")
+                    else:
+                        st.info(f"💡 **대한민국 법원경매 공식 안내**: 사건번호가 아직 미부여된 건은 대법원 공식 물건검색 화면에서 관할법원 [{court_name}]과 주소로 확인하실 수 있습니다.")
+
+                    col_btn1, col_btn2 = st.columns([1.3, 1])
+                    with col_btn1:
                         st.link_button(
-                            label=f"🏛️ 대한민국 법원경매정보 바로가기 ↗",
-                            url="https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml",
+                            label="⚖️ 이 법원경매 물건 상세정보 바로 열기 (사진·권리분석) ↗" if is_direct_detail else "🏛️ 대한민국 법원경매정보 바로가기 ↗",
+                            url=court_direct_url,
                             type="primary",
                             use_container_width=True
                         )
+                    with col_btn2:
+                        st.link_button(
+                            label="🏛️ 대법원 공식 사이트(검색창) 열기 ↗",
+                            url="https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml",
+                            use_container_width=True
+                        )
+
+                    col_court, col_case = st.columns([1, 1])
                     with col_court:
                         st.caption("🏛️ 관할법원 (클릭하여 복사)")
                         st.code(court_name if court_name != "-" else "법원경매정보", language="text")

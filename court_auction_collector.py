@@ -10,6 +10,61 @@ logger = logging.getLogger(__name__)
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "court_auctions_cache.json")
 COURT_BASE_URL = "https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml"
 
+# 전국 60개 지방법원·지원 개별 사건 상세 직행 코드표 (경매마당 m_code 규격)
+MADANGS_COURT_CODES = {
+    "서울중앙": "01", "서울동부": "02", "서울서부": "03", "서울남부": "04", "서울북부": "05",
+    "의정부": "06", "고양": "07", "남양주": "61", "인천": "08", "부천": "09",
+    "수원": "10", "성남": "11", "여주": "12", "평택": "13", "안산": "14", "안양": "15",
+    "춘천": "16", "강릉": "17", "원주": "18", "속초": "19", "영월": "20",
+    "청주": "21", "충주": "22", "제천": "23", "영동": "24",
+    "대전": "25", "홍성": "26", "논산": "27", "천안": "28", "공주": "29", "서산": "30",
+    "대구서부": "39", "대구": "31", "안동": "32", "경주": "33", "김천": "34", "상주": "35", "의성": "36", "영덕": "37", "포항": "38",
+    "부산동부": "41", "부산서부": "42", "부산": "40", "울산": "43",
+    "창원": "44", "마산": "45", "진주": "46", "통영": "47", "밀양": "48", "거창": "49",
+    "광주": "50", "목포": "51", "장흥": "52", "순천": "53", "해남": "54",
+    "전주": "55", "군산": "56", "정읍": "57", "남원": "58", "제주": "59",
+}
+
+
+def build_court_direct_url(court_name: str, case_no: str, maemul_ser: str = "1") -> str:
+    """관할법원 + 사건번호(YYYY타경NNNN) + 물건번호로 개별 경매 물건 상세 페이지 직행 URL을 생성합니다."""
+    if not court_name or not case_no:
+        return ""
+    m = re.search(r"(\d{4})\s*타경\s*(\d+)", str(case_no))
+    if not m:
+        return ""
+    year, num = m.group(1), m.group(2).zfill(7)
+    cname = str(court_name).replace(" ", "")
+
+    code = None
+    # 복합 지원명 우선 판별 (예: 대구지방법원 서부지원 -> 39, 부산지방법원 동부지원 -> 41)
+    if "대구" in cname and "서부" in cname:
+        code = "39"
+    elif "부산" in cname and "동부" in cname:
+        code = "41"
+    elif "부산" in cname and "서부" in cname:
+        code = "42"
+    else:
+        # 하위 지원명(성남, 고양, 부천 등)을 본원명(수원, 의정부, 인천 등)보다 먼저 검사
+        main_courts = {"대구", "부산", "수원", "인천", "의정부", "춘천", "청주", "대전", "창원", "광주", "전주"}
+        for key in sorted(MADANGS_COURT_CODES.keys(), key=len, reverse=True):
+            if key in main_courts:
+                continue
+            if key in cname:
+                code = MADANGS_COURT_CODES[key]
+                break
+        if not code:
+            for key in main_courts:
+                if key in cname:
+                    code = MADANGS_COURT_CODES[key]
+                    break
+
+    if not code:
+        return ""
+    ser_num = re.sub(r"\D", "", str(maemul_ser or "1")) or "1"
+    m_code = f"{code}{year}{num}{ser_num.zfill(3)}"
+    return f"https://madangs.com/caview?m_code={m_code}"
+
 def parse_area(area_str):
     if not area_str:
         return 0.0, 0.0
@@ -154,9 +209,11 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
                         if len(tokens) > 1:
                             sigungu_std = tokens[1]
 
+                    direct_detail_url = build_court_direct_url(court_name, sa_no, mae_ser) or COURT_BASE_URL
                     item = {
                         "출처": "법원경매",
                         "물건관리번호": sa_no,
+                        "물건번호": str(mae_ser),
                         "물건명": f"[{court_name}] {addr} ({usage})",
                         "소재지": addr,
                         "용도/지목": usage,
@@ -175,7 +232,8 @@ def fetch_court_auctions(max_pages_100b=20, max_pages_500p=10):
                         "유찰횟수": yuchal,
                         "진행상태": f"⚖️ 법원경매 진행중 (매각기일: {giil_formatted})" if giil_formatted else "⚖️ 법원경매 진행중",
                         "유효여부": True,
-                        "온비드_상세링크": COURT_BASE_URL,
+                        "온비드_상세링크": direct_detail_url,
+                        "매물_직행링크": direct_detail_url,
                         "링크유형": "법원경매",
                         "link_type": "법원경매",
                         "관할법원": court_name,

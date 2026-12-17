@@ -3,6 +3,7 @@ from urllib.parse import quote
 from typing import List, Dict, Any, Tuple
 from korea_regions import match_sido, SIDO_ALIASES
 from trust_importer import normalize_sido_name, extract_dong_bunji, get_trust_site_url, clean_property_link, TRUST_AUCTION_BOARDS, get_trust_search_url, extract_search_keyword
+from court_auction_collector import build_court_direct_url, COURT_BASE_URL
 
 
 def _is_broken_detail_url(url: str) -> bool:
@@ -189,11 +190,21 @@ def merge_and_deduplicate(
             or "타경" in str(it.get("물건관리번호", ""))
         )
         if is_court:
-            court_url = "https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml"
+            c_court = str(it.get("관할법원", "") or "")
+            c_no = str(it.get("사건번호", "") or "")
+            # 관할법원과 사건번호가 뒤바뀐 과거 데이터 자동 보정
+            if "타경" in c_court and ("법원" in c_no or "지원" in c_no):
+                c_court, c_no = c_no, c_court
+                it["관할법원"] = c_court
+                it["사건번호"] = c_no
+            c_court = c_court or str(it.get("대리금융기관", "") or it.get("물건명", ""))
+            c_no = c_no or str(it.get("물건관리번호", ""))
+            c_ser = it.get("물건번호", "1")
+            direct_court_url = build_court_direct_url(c_court, c_no, c_ser) or COURT_BASE_URL
             it["링크유형"] = "법원경매"
             it["link_type"] = "법원경매"
-            it["온비드_상세링크"] = court_url
-            it["매물_직행링크"] = court_url
+            it["온비드_상세링크"] = direct_court_url
+            it["매물_직행링크"] = direct_court_url
             continue
 
         # B. 신탁사 물건인지 판별
