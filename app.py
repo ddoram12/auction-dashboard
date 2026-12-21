@@ -248,20 +248,13 @@ if all_items:
     )
     
     # 상단 요약 지표 카드
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3 = st.columns([1, 1, 2])
     with col1:
         st.metric("전체 수집 물건", f"{len(all_items):,} 건")
     with col2:
         diff = len(filtered_items) - len(all_items)
         st.metric("조건 일치 물건", f"{len(filtered_items):,} 건", delta=f"{diff:,}건 (필터 적용)" if diff != 0 else "전체 표시")
     with col3:
-        if filtered_items:
-            valid_areas = [it["면적(평)"] for it in filtered_items if it.get("면적(평)", 0) > 0]
-            avg_area = f"{sum(valid_areas)/len(valid_areas):.1f} 평" if valid_areas else "-"
-        else:
-            avg_area = "-"
-        st.metric("조건 일치 평균 면적", avg_area)
-    with col4:
         active_filters = []
         if source_filter != "전체":
             active_filters.append(source_filter[:4])
